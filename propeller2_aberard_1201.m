@@ -1,4 +1,6 @@
 %% SPP Analysis - Finding ideal J and P/D and D given velocity
+% propeller2_aberard_1201.m (A. Berard). 2026-12-01: scale factor changed from the
+% log10 fit to the Seif & Teimouri (2023) table, as in propeller_hshen_1201.m.
 %% STARTUP
 clear; clc;
 
@@ -32,18 +34,12 @@ for i=1:size(results,1)
         % Therefore, the immersed area is half the disk area.
         Ao_prime = 0.5 * (pi * D_meters(j)^2) / 4; 
         
-        %% --- 4. Apply SPP Scaling Factors (Seif & Teimouri, 2023) ---
-        % Based on the paper, KT and KQ increase with diameter scale.
-        % We use an empirical logarithmic fit matching the 24.46% (KT) and 8.14% (KQ) 
-        % variance observed when scaling diameter by a factor of 2.
-        Scale_Ratio = D_meters(j) / D_ref; 
-        KT_Scale_Multiplier = 1 + 0.35 * log10(Scale_Ratio);
-        KQ_Scale_Multiplier = 1 + 0.12 * log10(Scale_Ratio);
-        
-        %fprintf('--- SPP SCALING APPLIED ---\n'); %scaling! important. 
-       % fprintf('Scale Ratio vs Base Model: %.2f\n', Scale_Ratio);
-       % fprintf('KT Scale Multiplier:       %.2f\n', KT_Scale_Multiplier);
-       % fprintf('KQ Scale Multiplier:       %.2f\n\n', KQ_Scale_Multiplier);
+        %% --- 4. SPP Scaling Factors (Seif & Teimouri, 2023) ---
+        % KT and KQ multipliers come from the table in seifScaleMultiplier() at the end
+        % of this file (same as propeller_hshen_1201.m). They depend on diameter AND J,
+        % relative to the D_ref model, so they are computed below once the J range is set.
+        % (The earlier log10 fit gave only +10.5% KT / +3.6% KQ per doubling of D; the
+        % 24.46% / 8.14% in the paper are 150->300 mm values at one J each, not at every J.)
         
         %% --- 5. Solving for Operating Equilibrium ---
         % We search for the Advance Coefficient (J) where Torque demand matches P_provided.
@@ -61,6 +57,9 @@ for i=1:size(results,1)
             results{i,j} = zeros(1,5);
             continue;
         end
+        
+        % Scale multipliers for this diameter at each J (Seif & Teimouri table)
+        [KT_Scale_Multiplier, KQ_Scale_Multiplier] = seifScaleMultiplier(D_meters(j), D_ref, j_range);
 
         %Performance of a family of surface piercing propellers - Revisions made
         %(refer in following as "literature")
@@ -202,3 +201,33 @@ resultsTable = table( ...
                       'Thrust_N','Advance_Coefficient','Efficiency'});
 
 writetable(resultsTable, 'propeller_results.xlsx');
+
+%% --- Local function ---
+function [mKT, mKQ] = seifScaleMultiplier(D, D_ref, J)
+% Scale multipliers for K'T and K'Q from Seif & Teimouri (2023), Ocean Engineering 267,
+% Fig. 9 (CFD of one 5-blade SPP, P/D 1.342, D = 75/150/300/450 mm, Fn = 0.66).
+% Same table as propeller_hshen_1201.m. Values were READ BY EYE from the bar chart
+% (approximate, +/- ~2% points), EXCEPT 24.46% (KT, 150->300 mm, J = 1.2) and
+% 8.14% (KQ, 150->300 mm, J = 0.6), which are exact values quoted in the paper.
+% Returns f(D,J)/f(D_ref,J), so the regression (made at D_ref) is rescaled to D.
+% Outside D = 0.075-0.45 m and J = 0.6-1.2 the factors are held at the edge value.
+D_tab = [0.075 0.15 0.30 0.45];
+J_tab = [0.6 0.8 1.0 1.2];
+%       J=0.6  J=0.8 J=1.0 J=1.2
+dKT = [0.08   0.16  0.24  0.47;      % 75  -> 150 mm  (read manually)
+       0.10   0.08  0.12  0.2446;    % 150 -> 300 mm  (read manually, except 0.2446 = exact)
+       0.00   0.02  0.03  0.0554];   % 300 -> 450 mm  (0.0554 = exact max from text; rest read manually)
+dKQ = [0.03   0.08  0.09  0.06;      % 75  -> 150 mm  (read manually)
+       0.0814 0.04  0.055 0.075;     % 150 -> 300 mm  (read manually, except 0.0814 = exact)
+      -0.01   0.00  0.013 0.005];    % 300 -> 450 mm  (0.013 = exact max from text; rest read manually)
+fKT = cumprod([ones(1,4); 1 + dKT], 1);   % rows = D_tab, cols = J_tab
+fKQ = cumprod([ones(1,4); 1 + dKQ], 1);
+
+Jq = min(max(J, J_tab(1)), J_tab(end));
+Dq = min(max(D, D_tab(1)), D_tab(end));
+Dr = min(max(D_ref, D_tab(1)), D_tab(end));
+mKT = interp2(J_tab, D_tab, fKT, Jq, Dq*ones(size(Jq))) ./ ...
+      interp2(J_tab, D_tab, fKT, Jq, Dr*ones(size(Jq)));
+mKQ = interp2(J_tab, D_tab, fKQ, Jq, Dq*ones(size(Jq))) ./ ...
+      interp2(J_tab, D_tab, fKQ, Jq, Dr*ones(size(Jq)));
+end
